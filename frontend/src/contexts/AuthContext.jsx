@@ -6,15 +6,12 @@ const AuthContext = createContext(null);
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(true);
+  // Only show a loading state if there's a stored token to verify
+  const [loading, setLoading] = useState(() => Boolean(localStorage.getItem(TOKEN_KEY)));
 
   // On app load: if we have a stored token, verify it by fetching the current user
   useEffect(() => {
-    const token = localStorage.getItem(TOKEN_KEY);
-    if (!token) {
-      setLoading(false);
-      return;
-    }
+    if (!localStorage.getItem(TOKEN_KEY)) return;
     authApi
       .me()
       .then(setUser)
@@ -47,6 +44,7 @@ export const AuthProvider = ({ children }) => {
 };
 
 // Hook for components to access auth state easily
+// eslint-disable-next-line react-refresh/only-export-components
 export const useAuth = () => {
   const ctx = useContext(AuthContext);
   if (!ctx) throw new Error('useAuth must be used within AuthProvider');

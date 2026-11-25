@@ -1,209 +1,359 @@
-import { useEffect, useState } from 'react';
-import { Typography, Button, Spin, message, Space } from 'antd';
-import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Typography, Button, message, Space, Input, Select, Skeleton, Empty, theme } from 'antd';
+import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import {
   DndContext,
-  PointerSensor,
+  MouseSensor,
+  TouchSensor,
+  KeyboardSensor,
   useSensor,
   useSensors,
   closestCorners,
   DragOverlay,
 } from '@dnd-kit/core';
-import { arrayMove } from '@dnd-kit/sortable';
+import { arrayMove, sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { applicationApi } from '../api/applications.js';
 import { ApplicationColumn } from '../components/ApplicationColumn.jsx';
-import { ApplicationCard } from '../components/ApplicationCard.jsx';
-import { AddApplicationModal } from '../components/AddApplicationModal.jsx';
+import { ApplicationCardPreview } from '../components/ApplicationCard.jsx';
+import { ApplicationFormModal } from '../components/ApplicationFormModal.jsx';
+import { APPLICATION_STATUSES as COLUMNS, isStatus } from '../constants/applicationStatus.js';
 
-const COLUMNS = [
-  { status: 'SAVED', label: 'Saved' },
-  { status: 'APPLIED', label: 'Applied' },
-  { status: 'IN_CONTACT', label: 'In Contact' },
-  { status: 'INTERVIEWING', label: 'Interviewing' },
-  { status: 'REJECTED', label: 'Rejected' },
-  { status: 'OFFER', label: 'Offer' },
+const COLLAPSED_KEY = 'jobpilot.board.collapsed';
+const DEFAULT_COLLAPSED = ['REJECTED'];
+
+const MATCH_FILTERS = [
+  { value: 'all', label: 'Any match', test: () => true },
+  { value: 'high', label: 'Strong (70%+)', test: (s) => s != null && s >= 70 },
+  { value: 'mid', label: 'Partial (40–69%)', test: (s) => s != null && s >= 40 && s < 70 },
+  { value: 'low', label: 'Weak (<40%)', test: (s) => s != null && s < 40 },
+  { value: 'none', label: 'Not scored', test: (s) => s == null },
 ];
+
+// Bucket applications by status, preserving their order within each column
+const groupByStatus = (apps) => {
+  const grouped = Object.fromEntries(COLUMNS.map((c) => [c.status, []]));
+  apps.forEach((app) => grouped[app.status]?.push(app));
+  return grouped;
+};
+
+// Flatten grouped columns back into one list (column order, then card order)
+const flatten = (grouped) => COLUMNS.flatMap((c) => grouped[c.status]);
+
+const showLoadError = (err) =>
+  message.error(err.response?.data?.error || 'Failed to load applications');
+
+const matchesSearch = (app, query) => {
+  if (!query) return true;
+  const skills = Array.isArray(app.skillsRequired) ? app.skillsRequired : [];
+  return [app.role, app.company, app.location, ...skills]
+    .filter(Boolean)
+    .some((field) => String(field).toLowerCase().includes(query));
+};
+
+const readCollapsed = () => {
+  try {
+    const stored = JSON.parse(localStorage.getItem(COLLAPSED_KEY));
+    return Array.isArray(stored) ? stored : DEFAULT_COLLAPSED;
+  } catch {
+    return DEFAULT_COLLAPSED;
+  }
+};
+
+const BoardSkeleton = () => {
+  const { token } = theme.useToken();
+  return (
+    <div style={{ display: 'flex', gap: 16, overflow: 'hidden' }} aria-busy="true" aria-label="Loading applications">
+      {COLUMNS.map((c, i) => (
+        <div
+          key={c.status}
+          style={{
+            flex: '1 0 280px',
+            maxWidth: 360,
+            padding: 12,
+            borderRadius: token.borderRadiusLG,
+            borderTop: `3px solid ${c.color}`,
+            background: token.colorFillQuaternary,
+          }}
+        >
+          <Skeleton.Input active size="small" style={{ width: 100, marginBottom: 16 }} />
+          {Array.from({ length: 3 - (i % 3) }, (_, j) => (
+            <Skeleton.Node key={j} active style={{ width: '100%', height: 88, marginBottom: 10 }} />
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+};
 
 export const ApplicationBoardPage = () => {
   const [applications, setApplications] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [modalOpen, setModalOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [activeId, setActiveId] = useState(null); // ID of the card being dragged
 
-  // Require small drag distance before starting — prevents accidental drags on click
+  // Modal: `application` set = edit mode. Kept while closing so the close animation doesn't flicker.
+  const [modal, setModal] = useState({ open: false, application: null });
+  const openAdd = () => setModal({ open: true, application: null });
+
+  // Filters
+  const [search, setSearch] = useState('');
+  const [matchFilter, setMatchFilter] = useState('all');
+
+  const [collapsed, setCollapsed] = useState(readCollapsed);
+
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } })
+    // Small distance before a mouse drag starts, so clicks still open the card
+    useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
+    // Press-and-hold on touch, so the board can still be scrolled
+    useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 6 } }),
+    // Space to pick up, arrows to move, Space/Enter to drop (Enter on a resting card opens it)
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   );
 
-  // Fetch applications on mount
-  const fetchApplications = async () => {
-    setLoading(true);
-    try {
-      const apps = await applicationApi.list();
-      setApplications(apps);
-    } catch (err) {
-      message.error(err.response?.data?.error || 'Failed to load applications');
-    } finally {
-      setLoading(false);
-    }
-  };
+  const loadApplications = useCallback(
+    () => applicationApi.list().then(setApplications, showLoadError),
+    []
+  );
 
+  // Initial load — state is only set inside promise callbacks
   useEffect(() => {
-    fetchApplications();
+    let cancelled = false;
+    applicationApi
+      .list()
+      .then((apps) => !cancelled && setApplications(apps), showLoadError)
+      .finally(() => !cancelled && setLoading(false));
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  // Group applications by status (memo not needed — list is small)
-  const groupByStatus = (apps) => {
-    const grouped = {};
-    COLUMNS.forEach((c) => {
-      grouped[c.status] = [];
-    });
-    apps.forEach((app) => {
-      if (grouped[app.status]) grouped[app.status].push(app);
-    });
-    return grouped;
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    await loadApplications();
+    setRefreshing(false);
   };
 
-  const grouped = groupByStatus(applications);
+  // Full columns drive drag/drop maths; filtered columns are what's rendered
+  const grouped = useMemo(() => groupByStatus(applications), [applications]);
+
+  const query = search.trim().toLowerCase();
+  const isFiltering = Boolean(query) || matchFilter !== 'all';
+  const visible = useMemo(() => {
+    if (!isFiltering) return applications;
+    const { test } = MATCH_FILTERS.find((f) => f.value === matchFilter);
+    return applications.filter((a) => matchesSearch(a, query) && test(a.matchScore));
+  }, [applications, isFiltering, query, matchFilter]);
+  const visibleGrouped = useMemo(() => groupByStatus(visible), [visible]);
+
   const activeApplication = applications.find((a) => a.id === activeId);
 
-  // Drag start: just remember which card is being dragged (for the drag overlay)
-  const handleDragStart = (event) => {
-    setActiveId(event.active.id);
-  };
+  const toggleCollapsed = useCallback((status) => {
+    setCollapsed((prev) => {
+      const next = prev.includes(status) ? prev.filter((s) => s !== status) : [...prev, status];
+      try {
+        localStorage.setItem(COLLAPSED_KEY, JSON.stringify(next));
+      } catch {
+        // Storage unavailable (private mode etc.) — collapse still works for this session
+      }
+      return next;
+    });
+  }, []);
 
-  // Drag end: figure out where the card landed and update both UI + backend
-  const handleDragEnd = async (event) => {
-    const { active, over } = event;
+  const handleDragStart = ({ active }) => setActiveId(active.id);
+  const handleDragCancel = () => setActiveId(null);
+
+  const handleDragEnd = async ({ active, over }) => {
     setActiveId(null);
+    if (!over) return;
 
-    if (!over) return; // Dropped outside any droppable
+    const dragged = applications.find((a) => a.id === active.id);
+    if (!dragged) return;
 
-    const draggedApp = applications.find((a) => a.id === active.id);
-    if (!draggedApp) return;
+    const sourceStatus = dragged.status;
+    // `over.id` is either a column status (dropped on empty space) or another card's id
+    const targetStatus = isStatus(over.id)
+      ? over.id
+      : applications.find((a) => a.id === over.id)?.status;
+    if (!targetStatus) return;
 
-    // Determine target column. `over.id` is either:
-    //   - a column status string (dropped on empty area of a column), OR
-    //   - another card's id (dropped on top of a card)
-    let targetStatus;
+    // Indices are computed against the full (unfiltered) columns
+    const next = { ...grouped };
+    const sourceIndex = grouped[sourceStatus].findIndex((a) => a.id === active.id);
     let targetIndex;
 
-    const overIsColumn = COLUMNS.some((c) => c.status === over.id);
-
-    if (overIsColumn) {
-      targetStatus = over.id;
-      targetIndex = grouped[targetStatus].length; // Append to end
+    if (sourceStatus === targetStatus) {
+      targetIndex = isStatus(over.id)
+        ? grouped[targetStatus].length - 1
+        : grouped[targetStatus].findIndex((a) => a.id === over.id);
+      if (targetIndex === sourceIndex) return; // Nothing changed
+      next[targetStatus] = arrayMove(grouped[targetStatus], sourceIndex, targetIndex);
     } else {
-      // Dropped onto a specific card — find that card's column
-      const overApp = applications.find((a) => a.id === over.id);
-      if (!overApp) return;
-      targetStatus = overApp.status;
-      targetIndex = grouped[targetStatus].findIndex((a) => a.id === over.id);
+      // Insert above the card it was dropped on, or at the end of the column
+      const target = [...grouped[targetStatus]];
+      const overIndex = target.findIndex((a) => a.id === over.id);
+      targetIndex = overIndex === -1 ? target.length : overIndex;
+      target.splice(targetIndex, 0, { ...dragged, status: targetStatus });
+      next[targetStatus] = target;
+      next[sourceStatus] = grouped[sourceStatus].filter((a) => a.id !== active.id);
     }
 
-    // No-op if nothing changed
-    if (draggedApp.status === targetStatus && draggedApp.id === over.id) return;
+    // Optimistic update, then sync with the server
+    setApplications(flatten(next));
 
-    // Optimistic UI update — move the card immediately, sync with backend after
-    const updated = [...applications];
-    const draggedIndex = updated.findIndex((a) => a.id === active.id);
-    updated[draggedIndex] = { ...draggedApp, status: targetStatus };
-
-    // If we reordered within the same column, use arrayMove to be precise
-    if (draggedApp.status === targetStatus && !overIsColumn) {
-      const sourceIdx = grouped[targetStatus].findIndex((a) => a.id === active.id);
-      const reordered = arrayMove(grouped[targetStatus], sourceIdx, targetIndex);
-      // Replace the column's items in the full array
-      const otherCols = updated.filter((a) => a.status !== targetStatus || a.id !== active.id);
-      const merged = [
-        ...otherCols.filter((a) => a.status !== targetStatus),
-        ...reordered.map((a) => (a.id === active.id ? { ...a, status: targetStatus } : a)),
-      ];
-      setApplications(merged);
-    } else {
-      setApplications(updated);
-    }
-
-    // Persist to backend
     try {
-      await applicationApi.updateStatus(active.id, targetStatus, targetIndex);
-    } catch (err) {
+      const saved = await applicationApi.updateStatus(active.id, targetStatus, targetIndex);
+      // Pick up server-side changes (e.g. appliedDate set when moved to Applied)
+      if (saved) {
+        setApplications((prev) => prev.map((a) => (a.id === saved.id ? { ...a, ...saved } : a)));
+      }
+    } catch {
       message.error('Failed to save change — refreshing');
-      fetchApplications(); // Roll back to server truth
+      loadApplications(); // Roll back to server truth
     }
   };
 
-  const handleCardDeleted = (id) => {
+  const handleCardDeleted = useCallback((id) => {
     setApplications((prev) => prev.filter((a) => a.id !== id));
-  };
+  }, []);
 
-  const handleApplicationCreated = (newApp) => {
-    setApplications((prev) => [...prev, newApp]);
-  };
+  const handleCardOpen = useCallback((application) => setModal({ open: true, application }), []);
 
-  if (loading) {
-    return (
-      <div style={{ textAlign: 'center', padding: 64 }}>
-        <Spin size="large" />
-      </div>
-    );
-  }
+  const handleSaved = useCallback((saved, isEdit) => {
+    setApplications((prev) => {
+      if (!isEdit) return [...prev, saved];
+      const existing = prev.find((a) => a.id === saved.id);
+      const merged = { ...existing, ...saved };
+      // Stage changed in the form → server appended it, so move it to the end of the new column
+      if (existing && existing.status !== saved.status) {
+        return [...prev.filter((a) => a.id !== saved.id), merged];
+      }
+      return prev.map((a) => (a.id === saved.id ? merged : a));
+    });
+  }, []);
+
+  const clearFilters = () => {
+    setSearch('');
+    setMatchFilter('all');
+  };
 
   return (
     <div>
       {/* Header */}
-      <Space style={{ width: '100%', justifyContent: 'space-between', marginBottom: 24 }}>
-        <Typography.Title level={3} style={{ margin: 0 }}>
-          Applications
-        </Typography.Title>
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          gap: 12,
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          marginBottom: 16,
+        }}
+      >
+        <div>
+          <Typography.Title level={3} style={{ margin: 0 }}>
+            Applications
+          </Typography.Title>
+          {!loading && (
+            <Typography.Text type="secondary">
+              {applications.length} total · {grouped.INTERVIEWING.length} interviewing ·{' '}
+              {grouped.OFFER.length} offer{grouped.OFFER.length === 1 ? '' : 's'}
+            </Typography.Text>
+          )}
+        </div>
         <Space>
-          <Button icon={<ReloadOutlined />} onClick={fetchApplications}>
+          <Button icon={<ReloadOutlined />} loading={refreshing} onClick={handleRefresh} disabled={loading}>
             Refresh
           </Button>
-          <Button type="primary" icon={<PlusOutlined />} onClick={() => setModalOpen(true)}>
+          <Button type="primary" icon={<PlusOutlined />} onClick={openAdd}>
             Add Application
           </Button>
         </Space>
-      </Space>
+      </div>
 
-      {/* Kanban board */}
-      <DndContext
-        sensors={sensors}
-        collisionDetection={closestCorners}
-        onDragStart={handleDragStart}
-        onDragEnd={handleDragEnd}
-      >
-        <div
-          style={{
-            display: 'flex',
-            gap: 16,
-            overflowX: 'auto',
-            paddingBottom: 16,
-          }}
-        >
-          {COLUMNS.map((col) => (
-            <ApplicationColumn
-              key={col.status}
-              status={col.status}
-              label={col.label}
-              applications={grouped[col.status]}
-              onCardDeleted={handleCardDeleted}
-            />
-          ))}
-        </div>
+      {/* Toolbar */}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 16 }}>
+        <Input
+          allowClear
+          prefix={<SearchOutlined />}
+          placeholder="Search role, company, location or skill"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          style={{ flex: '1 1 260px', maxWidth: 380 }}
+          aria-label="Search applications"
+        />
+        <Select
+          value={matchFilter}
+          onChange={setMatchFilter}
+          options={MATCH_FILTERS.map(({ value, label }) => ({ value, label }))}
+          style={{ width: 170 }}
+          aria-label="Filter by match score"
+        />
+        {isFiltering && (
+          <>
+            <Typography.Text type="secondary">
+              Showing {visible.length} of {applications.length}
+            </Typography.Text>
+            <Button type="link" size="small" onClick={clearFilters}>
+              Clear filters
+            </Button>
+          </>
+        )}
+      </div>
 
-        {/* DragOverlay shows the card following the cursor while dragging */}
-        <DragOverlay>
-          {activeApplication ? (
-            <ApplicationCard application={activeApplication} onDeleted={() => {}} />
-          ) : null}
-        </DragOverlay>
-      </DndContext>
+      {loading ? (
+        <BoardSkeleton />
+      ) : (
+        <>
+          {applications.length === 0 && (
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description="No applications yet — paste a job link to get started."
+              style={{ marginBottom: 16 }}
+            >
+              <Button type="primary" icon={<PlusOutlined />} onClick={openAdd}>
+                Add your first application
+              </Button>
+            </Empty>
+          )}
 
-      <AddApplicationModal
-        open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        onCreated={handleApplicationCreated}
+          {/* Kanban board */}
+          <DndContext
+            sensors={sensors}
+            collisionDetection={closestCorners}
+            onDragStart={handleDragStart}
+            onDragEnd={handleDragEnd}
+            onDragCancel={handleDragCancel}
+          >
+            <div style={{ display: 'flex', gap: 12, overflowX: 'auto', paddingBottom: 16, alignItems: 'flex-start' }}>
+              {COLUMNS.map((col) => (
+                <ApplicationColumn
+                  key={col.status}
+                  status={col.status}
+                  label={col.label}
+                  applications={visibleGrouped[col.status]}
+                  onCardDeleted={handleCardDeleted}
+                  onCardOpen={handleCardOpen}
+                  collapsed={collapsed.includes(col.status)}
+                  onToggleCollapse={() => toggleCollapsed(col.status)}
+                  emptyText={isFiltering ? 'No matches' : 'No applications yet'}
+                />
+              ))}
+            </div>
+
+            {/* Floating preview that follows the cursor while dragging */}
+            <DragOverlay dropAnimation={{ duration: 180, easing: 'ease-out' }}>
+              {activeApplication ? <ApplicationCardPreview application={activeApplication} /> : null}
+            </DragOverlay>
+          </DndContext>
+        </>
+      )}
+
+      <ApplicationFormModal
+        key={modal.application?.id ?? 'new'}
+        open={modal.open}
+        application={modal.application}
+        onClose={() => setModal((m) => ({ ...m, open: false }))}
+        onSaved={handleSaved}
       />
     </div>
   );

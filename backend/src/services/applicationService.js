@@ -87,11 +87,36 @@ export const updateStatus = async (userId, id, status, position) => {
     throw new ApiError(400, 'Invalid status');
   }
 
-  // Auto-set appliedDate the first time a card moves to APPLIED
-  const updates = { status, position: position ?? 0 };
-  if (status === 'APPLIED' && !existing.appliedDate) {
-    updates.appliedDate = new Date();
-  }
+  return prisma.$transaction(async (tx) => {
+    // Other cards in the target column, in their current order
+    const siblings = await tx.application.findMany({
+      where: { userId, status, id: { not: id } },
+      orderBy: [{ position: 'asc' }, { createdAt: 'desc' }],
+      select: { id: true, position: true },
+    });
 
-  return prisma.application.update({ where: { id }, data: updates });
+    // Clamp the requested index; a missing/invalid position appends to the end
+    const index = Number.isInteger(position)
+      ? Math.min(Math.max(position, 0), siblings.length)
+      : siblings.length;
+
+    // Renumber the column 0..n so positions stay unique and contiguous
+    const ordered = [...siblings.slice(0, index), { id }, ...siblings.slice(index)];
+    await Promise.all(
+      ordered
+        .map((card, i) => ({ card, i }))
+        .filter(({ card, i }) => card.id !== id && card.position !== i)
+        .map(({ card, i }) =>
+          tx.application.update({ where: { id: card.id }, data: { position: i } })
+        )
+    );
+
+    // Auto-set appliedDate the first time a card moves to APPLIED
+    const updates = { status, position: index };
+    if (status === 'APPLIED' && !existing.appliedDate) {
+      updates.appliedDate = new Date();
+    }
+
+    return tx.application.update({ where: { id }, data: updates });
+  });
 };
