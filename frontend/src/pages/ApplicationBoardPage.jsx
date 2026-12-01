@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Typography, Button, message, Space, Input, Select, Skeleton, Empty, theme } from 'antd';
+import { Typography, Button, Input, Select, Skeleton, Empty, Card, theme } from 'antd';
 import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import {
   DndContext,
@@ -13,6 +13,8 @@ import {
 } from '@dnd-kit/core';
 import { arrayMove, sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { applicationApi } from '../api/applications.js';
+import { message } from '../lib/feedback.js';
+import { PageHeader } from '../components/PageHeader.jsx';
 import { ApplicationColumn } from '../components/ApplicationColumn.jsx';
 import { ApplicationCardPreview } from '../components/ApplicationCard.jsx';
 import { ApplicationFormModal } from '../components/ApplicationFormModal.jsx';
@@ -72,7 +74,7 @@ const BoardSkeleton = () => {
             padding: 12,
             borderRadius: token.borderRadiusLG,
             borderTop: `3px solid ${c.color}`,
-            background: token.colorFillQuaternary,
+            background: '#eceef4',
           }}
         >
           <Skeleton.Input active size="small" style={{ width: 100, marginBottom: 16 }} />
@@ -238,37 +240,22 @@ export const ApplicationBoardPage = () => {
 
   return (
     <div>
-      {/* Header */}
-      <div
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          gap: 12,
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          marginBottom: 16,
-        }}
-      >
-        <div>
-          <Typography.Title level={3} style={{ margin: 0 }}>
-            Applications
-          </Typography.Title>
-          {!loading && (
-            <Typography.Text type="secondary">
-              {applications.length} total · {grouped.INTERVIEWING.length} interviewing ·{' '}
-              {grouped.OFFER.length} offer{grouped.OFFER.length === 1 ? '' : 's'}
-            </Typography.Text>
-          )}
-        </div>
-        <Space>
-          <Button icon={<ReloadOutlined />} loading={refreshing} onClick={handleRefresh} disabled={loading}>
-            Refresh
-          </Button>
-          <Button type="primary" icon={<PlusOutlined />} onClick={openAdd}>
-            Add Application
-          </Button>
-        </Space>
-      </div>
+      <PageHeader
+        title="Applications"
+        subtitle={
+          loading
+            ? 'Loading your board…'
+            : `${applications.length} total · ${grouped.INTERVIEWING.length} interviewing · ${grouped.OFFER.length} offer${grouped.OFFER.length === 1 ? '' : 's'}`
+        }
+        actions={
+          <>
+            <Button icon={<ReloadOutlined />} loading={refreshing} onClick={handleRefresh} disabled={loading} aria-label="Refresh" />
+            <Button type="primary" icon={<PlusOutlined />} onClick={openAdd}>
+              Add application
+            </Button>
+          </>
+        }
+      />
 
       {/* Toolbar */}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 16 }}>
@@ -305,15 +292,21 @@ export const ApplicationBoardPage = () => {
       ) : (
         <>
           {applications.length === 0 && (
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description="No applications yet — paste a job link to get started."
-              style={{ marginBottom: 16 }}
-            >
-              <Button type="primary" icon={<PlusOutlined />} onClick={openAdd}>
-                Add your first application
-              </Button>
-            </Empty>
+            <Card className="soft-card" style={{ marginBottom: 16 }}>
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={
+                  <>
+                    <Typography.Text strong style={{ display: 'block' }}>Your board is empty</Typography.Text>
+                    <Typography.Text type="secondary">Paste a job link and we&apos;ll fill in the details for you.</Typography.Text>
+                  </>
+                }
+              >
+                <Button type="primary" icon={<PlusOutlined />} onClick={openAdd}>
+                  Add your first application
+                </Button>
+              </Empty>
+            </Card>
           )}
 
           {/* Kanban board */}

@@ -3,7 +3,7 @@ import { prisma } from '../prisma/client.js';
 import { ApiError } from '../middleware/errorHandler.js';
 
 const apiKey = process.env.GROQ_API_KEY;
-const model = process.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
+const model = process.env.GROQ_MODEL || 'openai/gpt-oss-120b';
 
 // What we expect Groq to return — strict JSON shape, fully editorial
 const SYSTEM_PROMPT = `You are an expert job-search coach. Given a candidate's resume and their job application history (with statuses), produce a structured coaching report.

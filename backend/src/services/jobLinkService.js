@@ -3,7 +3,7 @@ import { ApiError } from '../middleware/errorHandler.js';
 import Groq from 'groq-sdk';
 
 const apiKey = process.env.GROQ_API_KEY;
-const model = process.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
+const model = process.env.GROQ_MODEL || 'openai/gpt-oss-120b';
 
 const SYSTEM_PROMPT = `You are a job posting parser. Extract structured data from the job posting text.
 

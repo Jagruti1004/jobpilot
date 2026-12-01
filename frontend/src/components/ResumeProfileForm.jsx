@@ -1,30 +1,51 @@
-import { Form, Input, Button, Card, message, Space, Tag } from 'antd';
 import { useEffect, useState } from 'react';
+import { Form, Input, Button, Card, Tag, Timeline, Typography, Empty, Row, Col } from 'antd';
+import {
+  UserOutlined,
+  MailOutlined,
+  PhoneOutlined,
+  EnvironmentOutlined,
+  LinkedinOutlined,
+  GithubOutlined,
+  GlobalOutlined,
+  ExportOutlined,
+} from '@ant-design/icons';
 import { resumeApi } from '../api/resume.js';
+import { message } from '../lib/feedback.js';
+import { BRAND } from '../theme.js';
 
-export const ResumeProfileForm = ({ resume, onSaved }) => {
+const asArray = (v) => (Array.isArray(v) ? v : []);
+const icon = (C) => <C style={{ color: '#9ca3af' }} />;
+
+const CONTACT_FIELDS = [
+  { name: 'name', label: 'Full name', icon: UserOutlined },
+  { name: 'email', label: 'Email', icon: MailOutlined },
+  { name: 'phone', label: 'Phone', icon: PhoneOutlined },
+  { name: 'location', label: 'Location', icon: EnvironmentOutlined },
+  { name: 'linkedin', label: 'LinkedIn', icon: LinkedinOutlined, placeholder: 'linkedin.com/in/…' },
+  { name: 'github', label: 'GitHub', icon: GithubOutlined, placeholder: 'github.com/…' },
+  { name: 'portfolio', label: 'Portfolio', icon: GlobalOutlined, placeholder: 'https://…' },
+];
+
+const Muted = ({ children }) => (
+  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={children} style={{ margin: '8px 0' }} />
+);
+
+export const ResumeProfileForm = ({ resume, onSaved, sidebarExtra }) => {
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
 
-  // Whenever the parent passes a new resume, populate the form
+  // Populate the form whenever a new resume comes in
   useEffect(() => {
-    if (resume) {
-      form.setFieldsValue({
-        name: resume.name || '',
-        email: resume.email || '',
-        phone: resume.phone || '',
-        location: resume.location || '',
-        linkedin: resume.linkedin || '',
-        github: resume.github || '',
-        portfolio: resume.portfolio || '',
-      });
-    }
+    if (!resume) return;
+    form.setFieldsValue(Object.fromEntries(CONTACT_FIELDS.map((f) => [f.name, resume[f.name] || ''])));
   }, [resume, form]);
 
   const onFinish = async (values) => {
     setSaving(true);
     try {
-      // Keep arrays as-is from the parsed resume; only contact fields are editable here
+      // Only contact fields are editable; keep the parsed arrays as-is
       const updated = await resumeApi.update({
         ...values,
         skills: resume.skills,
@@ -32,7 +53,8 @@ export const ResumeProfileForm = ({ resume, onSaved }) => {
         education: resume.education,
         projects: resume.projects,
       });
-      message.success('Resume saved');
+      message.success('Profile saved');
+      setDirty(false);
       onSaved?.(updated);
     } catch (err) {
       message.error(err.response?.data?.error || 'Save failed');
@@ -41,109 +63,136 @@ export const ResumeProfileForm = ({ resume, onSaved }) => {
     }
   };
 
-  // Helper to safely render JSON arrays even if backend returned null
-  const skills = Array.isArray(resume?.skills) ? resume.skills : [];
-  const experience = Array.isArray(resume?.experience) ? resume.experience : [];
-  const education = Array.isArray(resume?.education) ? resume.education : [];
-  const projects = Array.isArray(resume?.projects) ? resume.projects : [];
+  const skills = asArray(resume?.skills);
+  const experience = asArray(resume?.experience);
+  const education = asArray(resume?.education);
+  const projects = asArray(resume?.projects);
 
   return (
-    <Space direction="vertical" size="large" style={{ width: '100%' }}>
-      <Card title="Contact Information">
-        <Form form={form} layout="vertical" onFinish={onFinish}>
-          <Form.Item name="name" label="Name">
-            <Input />
-          </Form.Item>
-          <Form.Item name="email" label="Email">
-            <Input />
-          </Form.Item>
-          <Form.Item name="phone" label="Phone">
-            <Input />
-          </Form.Item>
-          <Form.Item name="location" label="Location">
-            <Input />
-          </Form.Item>
-          <Form.Item name="linkedin" label="LinkedIn">
-            <Input />
-          </Form.Item>
-          <Form.Item name="github" label="GitHub">
-            <Input />
-          </Form.Item>
-          <Form.Item name="portfolio" label="Portfolio">
-            <Input />
-          </Form.Item>
-          <Button type="primary" htmlType="submit" loading={saving}>
-            Save changes
-          </Button>
-        </Form>
-      </Card>
+    <Row gutter={[20, 20]}>
+      {/* Main column */}
+      <Col xs={24} xl={16} style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+        <Card className="soft-card" title="Contact details">
+          <Form form={form} layout="vertical" onFinish={onFinish} onValuesChange={() => setDirty(true)}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', columnGap: 16 }}>
+              {CONTACT_FIELDS.map((f) => (
+                <Form.Item key={f.name} name={f.name} label={f.label}>
+                  <Input prefix={icon(f.icon)} placeholder={f.placeholder} />
+                </Form.Item>
+              ))}
+            </div>
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              {dirty && (
+                <Button
+                  onClick={() => {
+                    form.setFieldsValue(Object.fromEntries(CONTACT_FIELDS.map((f) => [f.name, resume[f.name] || ''])));
+                    setDirty(false);
+                  }}
+                >
+                  Discard
+                </Button>
+              )}
+              <Button type="primary" htmlType="submit" loading={saving} disabled={!dirty}>
+                Save changes
+              </Button>
+            </div>
+          </Form>
+        </Card>
 
-      <Card title="Skills">
-        {skills.length === 0 ? (
-          <span style={{ color: '#999' }}>No skills detected</span>
-        ) : (
-          <Space size={[8, 8]} wrap>
-            {skills.map((s, i) => (
-              <Tag key={i} color="blue">{s}</Tag>
-            ))}
-          </Space>
-        )}
-      </Card>
+        <Card className="soft-card" title={`Experience${experience.length ? ` · ${experience.length}` : ''}`}>
+          {experience.length === 0 ? (
+            <Muted>No experience detected</Muted>
+          ) : (
+            <Timeline
+              style={{ marginTop: 8 }}
+              items={experience.map((e, i) => ({
+                key: i,
+                color: BRAND.primary,
+                content: (
+                  <div style={{ paddingBottom: 4 }}>
+                    <Typography.Text strong style={{ fontSize: 15 }}>
+                      {e.role}
+                    </Typography.Text>
+                    {e.company && <Typography.Text style={{ color: '#4b5563' }}> · {e.company}</Typography.Text>}
+                    {e.duration && (
+                      <Typography.Text type="secondary" style={{ display: 'block', fontSize: 13 }}>
+                        {e.duration}
+                      </Typography.Text>
+                    )}
+                    {e.description && (
+                      <Typography.Paragraph style={{ margin: '6px 0 0', color: '#4b5563' }}>{e.description}</Typography.Paragraph>
+                    )}
+                  </div>
+                ),
+              }))}
+            />
+          )}
+        </Card>
 
-      <Card title="Experience">
-        {experience.length === 0 ? (
-          <span style={{ color: '#999' }}>No experience detected</span>
-        ) : (
-          <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-            {experience.map((e, i) => (
-              <div key={i}>
-                <div style={{ fontWeight: 600 }}>
-                  {e.role} {e.company && `· ${e.company}`}
+        <Card className="soft-card" title={`Projects${projects.length ? ` · ${projects.length}` : ''}`}>
+          {projects.length === 0 ? (
+            <Muted>No projects detected</Muted>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 12 }}>
+              {projects.map((p, i) => (
+                <div key={i} style={{ border: '1px solid #eceef3', borderRadius: 10, padding: 14 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                    <Typography.Text strong>{p.name}</Typography.Text>
+                    {p.link && (
+                      <a href={p.link} target="_blank" rel="noopener noreferrer" aria-label={`Open ${p.name}`}>
+                        <ExportOutlined />
+                      </a>
+                    )}
+                  </div>
+                  {p.description && (
+                    <Typography.Paragraph type="secondary" ellipsis={{ rows: 3, expandable: true }} style={{ margin: '6px 0 0', fontSize: 13 }}>
+                      {p.description}
+                    </Typography.Paragraph>
+                  )}
                 </div>
-                <div style={{ color: '#666', fontSize: 13 }}>{e.duration}</div>
-                {e.description && <div style={{ marginTop: 4 }}>{e.description}</div>}
-              </div>
-            ))}
-          </Space>
-        )}
-      </Card>
+              ))}
+            </div>
+          )}
+        </Card>
+      </Col>
 
-      <Card title="Education">
-        {education.length === 0 ? (
-          <span style={{ color: '#999' }}>No education detected</span>
-        ) : (
-          <Space direction="vertical">
-            {education.map((e, i) => (
-              <div key={i}>
-                <div style={{ fontWeight: 600 }}>{e.degree}</div>
-                <div style={{ color: '#666', fontSize: 13 }}>
-                  {e.school} {e.year && `· ${e.year}`}
+      {/* Side column */}
+      <Col xs={24} xl={8} style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+        <Card className="soft-card" title={`Skills${skills.length ? ` · ${skills.length}` : ''}`}>
+          {skills.length === 0 ? (
+            <Muted>No skills detected</Muted>
+          ) : (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {skills.map((s) => (
+                <Tag key={s} bordered={false} style={{ margin: 0, background: '#eef2ff', color: BRAND.primaryDark, fontSize: 13, padding: '2px 10px' }}>
+                  {s}
+                </Tag>
+              ))}
+            </div>
+          )}
+        </Card>
+
+        <Card className="soft-card" title="Education">
+          {education.length === 0 ? (
+            <Muted>No education detected</Muted>
+          ) : (
+            <div style={{ display: 'grid', gap: 14 }}>
+              {education.map((e, i) => (
+                <div key={i}>
+                  <Typography.Text strong style={{ display: 'block' }}>
+                    {e.degree}
+                  </Typography.Text>
+                  <Typography.Text type="secondary" style={{ fontSize: 13 }}>
+                    {[e.school, e.year].filter(Boolean).join(' · ')}
+                  </Typography.Text>
                 </div>
-              </div>
-            ))}
-          </Space>
-        )}
-      </Card>
+              ))}
+            </div>
+          )}
+        </Card>
 
-      <Card title="Projects">
-        {projects.length === 0 ? (
-          <span style={{ color: '#999' }}>No projects detected</span>
-        ) : (
-          <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-            {projects.map((p, i) => (
-              <div key={i}>
-                <div style={{ fontWeight: 600 }}>{p.name}</div>
-                {p.description && <div>{p.description}</div>}
-                {p.link && (
-                  <a href={p.link} target="_blank" rel="noreferrer">
-                    {p.link}
-                  </a>
-                )}
-              </div>
-            ))}
-          </Space>
-        )}
-      </Card>
-    </Space>
+        {sidebarExtra}
+      </Col>
+    </Row>
   );
 };

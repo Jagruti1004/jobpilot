@@ -1,16 +1,21 @@
 import { Navigate, useLocation } from 'react-router-dom';
 import { Spin } from 'antd';
 import { useAuth } from '../contexts/AuthContext.jsx';
+import { BrandMark } from './Brand.jsx';
 
 export const ProtectedRoute = ({ children }) => {
   const { user, loading } = useAuth();
   const location = useLocation();
 
-  // Show spinner while we verify the stored token on app load
+  // Branded splash while we verify the stored token on app load
   if (loading) {
     return (
-      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <Spin size="large" />
+      <div
+        style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', alignContent: 'center', gap: 20 }}
+        aria-busy="true"
+      >
+        <BrandMark size={44} />
+        <Spin />
       </div>
     );
   }
@@ -20,6 +25,5 @@ export const ProtectedRoute = ({ children }) => {
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
-  // Logged in — render the page
   return children;
 };

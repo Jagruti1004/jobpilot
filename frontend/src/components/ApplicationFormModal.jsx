@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Modal, Form, Input, Button, message, Space, Alert, Spin, Select } from 'antd';
+import { Modal, Form, Input, Button, Space, Alert, Spin, Select } from 'antd';
 import { LinkOutlined } from '@ant-design/icons';
 import { applicationApi } from '../api/applications.js';
+import { message } from '../lib/feedback.js';
 import { APPLICATION_STATUSES } from '../constants/applicationStatus.js';
 
 const STATUS_OPTIONS = APPLICATION_STATUSES.map((s) => ({ value: s.status, label: s.label }));

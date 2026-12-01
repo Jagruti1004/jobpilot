@@ -1,59 +1,69 @@
-import { Typography, Spin, Empty, Button, Space } from 'antd';
-import { ReloadOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
+import { Card, Skeleton, Typography, Row, Col } from 'antd';
 import { resumeApi } from '../api/resume.js';
 import { ResumeUpload } from '../components/ResumeUpload.jsx';
 import { ResumeProfileForm } from '../components/ResumeProfileForm.jsx';
+import { PageHeader } from '../components/PageHeader.jsx';
+
+const ResumeSkeleton = () => (
+  <Row gutter={[20, 20]}>
+    <Col xs={24} xl={16}>
+      <Card className="soft-card">
+        <Skeleton active paragraph={{ rows: 6 }} />
+      </Card>
+    </Col>
+    <Col xs={24} xl={8}>
+      <Card className="soft-card">
+        <Skeleton active paragraph={{ rows: 4 }} />
+      </Card>
+    </Col>
+  </Row>
+);
 
 export const ResumePage = () => {
   const [resume, setResume] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [showUpload, setShowUpload] = useState(false);
 
-  // On mount, fetch existing resume (if any)
   useEffect(() => {
     resumeApi
       .get()
-      .then((r) => {
-        setResume(r);
-        setShowUpload(!r); // Show uploader if no resume yet
-      })
-      .catch(() => setShowUpload(true))
+      .then(setResume)
+      .catch(() => setResume(null))
       .finally(() => setLoading(false));
   }, []);
 
-  const handleUploaded = (r) => {
-    setResume(r);
-    setShowUpload(false);
-  };
-
-  if (loading) {
-    return (
-      <div style={{ textAlign: 'center', padding: 64 }}>
-        <Spin size="large" />
-      </div>
-    );
-  }
+  const updatedAt = resume?.updatedAt ? new Date(resume.updatedAt).toLocaleDateString(undefined, { dateStyle: 'medium' }) : null;
 
   return (
-    <div>
-      <Space style={{ width: '100%', justifyContent: 'space-between', marginBottom: 24 }}>
-        <Typography.Title level={3} style={{ margin: 0 }}>
-          Resume
-        </Typography.Title>
-        {resume && !showUpload && (
-          <Button icon={<ReloadOutlined />} onClick={() => setShowUpload(true)}>
-            Upload new resume
-          </Button>
-        )}
-      </Space>
+    <div style={{ maxWidth: 1200 }}>
+      <PageHeader
+        title="Resume"
+        subtitle={
+          resume
+            ? `Your profile powers match scores and analysis${updatedAt ? ` · Updated ${updatedAt}` : ''}`
+            : 'Upload your resume to unlock match scores and personalised analysis.'
+        }
+      />
 
-      {showUpload ? (
-        <ResumeUpload onUploaded={handleUploaded} />
+      {loading ? (
+        <ResumeSkeleton />
       ) : resume ? (
-        <ResumeProfileForm resume={resume} onSaved={setResume} />
+        <ResumeProfileForm
+          resume={resume}
+          onSaved={setResume}
+          sidebarExtra={
+            <Card className="soft-card" title="Replace resume">
+              <Typography.Paragraph type="secondary" style={{ marginTop: -4 }}>
+                Uploading a new PDF re-parses everything and replaces this profile.
+              </Typography.Paragraph>
+              <ResumeUpload compact onUploaded={setResume} />
+            </Card>
+          }
+        />
       ) : (
-        <Empty description="Upload your resume to get started" />
+        <Card className="soft-card" style={{ maxWidth: 720 }}>
+          <ResumeUpload onUploaded={setResume} />
+        </Card>
       )}
     </div>
   );

@@ -7,6 +7,7 @@ import { ApplicationCard } from './ApplicationCard.jsx';
 import { STATUS_BY_KEY } from '../constants/applicationStatus.js';
 
 const FALLBACK_COLOR = '#8c8c8c';
+const COLUMN_BG = '#eceef4';
 
 // Append an alpha channel to a 6-digit hex color, e.g. tint('#1677ff', 0.1)
 const tint = (hex, alpha) =>
@@ -58,7 +59,7 @@ export const ApplicationColumn = ({
   const shell = {
     display: 'flex',
     flexDirection: 'column',
-    background: isOver && collapsed ? tint(color, 0.1) : token.colorFillQuaternary,
+    background: isOver && collapsed ? tint(color, 0.1) : COLUMN_BG,
     borderRadius: token.borderRadiusLG,
     borderTop: `3px solid ${color}`,
     maxHeight: 'calc(100vh - 260px)',
